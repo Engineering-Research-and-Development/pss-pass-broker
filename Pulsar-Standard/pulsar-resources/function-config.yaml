@@ -20,9 +20,11 @@
 tenant: "public"
 namespace: "default"
 name: "basyxtest"
-inputs: ["test-data"]
+inputs: ["test-data-washer"]
 #output: "test_result"
 #logTopic: "persistent://public/default/basyx-logs"
 runtime: GO
 autoAck: true
 parallelism: 1
+userConfig:
+  basyxUrl: "http://aas-env:8081" # Digital Environment to update: local container name or remote URL

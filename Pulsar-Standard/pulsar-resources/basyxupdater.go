@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/apache/pulsar/pulsar-function-go/pf"
@@ -15,12 +17,12 @@ import (
 )
 
 // --- CONFIGURATION ---
+// The BaSyx URL is read from userConfig.basyxUrl in function-config.yaml.
 const (
-	BASYX_API_BASE_URL = "http://aas-env:8081"
-	INFLUX_URL         = "http://influxdb:8086"
-	INFLUX_TOKEN       = "my-super-secret-auth-token"
-	INFLUX_ORG         = "pulsar"
-	INFLUX_BUCKET      = "pulsar-bucket"
+	INFLUX_URL    = "http://influxdb:8086"
+	INFLUX_TOKEN  = "my-super-secret-auth-token"
+	INFLUX_ORG    = "pulsar"
+	INFLUX_BUCKET = "pulsar-bucket"
 )
 
 var httpClient = &http.Client{
@@ -61,6 +63,15 @@ func BasyxPatchFunction(ctx context.Context, input []byte) error {
 		return nil
 	}
 
+	baseURL := ""
+	if fc, ok := pf.FromContext(ctx); ok {
+		baseURL, _ = fc.GetUserConfValue("basyxUrl").(string)
+	}
+	if baseURL == "" {
+		return fmt.Errorf("userConfig.basyxUrl is missing in function-config.yaml")
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
 	fmt.Printf("[INFO] Processing SubmodelID: %s (%d elements)\n", msg.SubmodelID, len(msg.ElementsToUpdate))
 
 	hasError := false
@@ -71,7 +82,7 @@ func BasyxPatchFunction(ctx context.Context, input []byte) error {
 			continue
 		}
 
-		err := updateBasyxElement(msg.SubmodelID, element)
+		err := updateBasyxElement(baseURL, msg.SubmodelID, element)
 		status := "SUCCESS"
 		if err != nil {
 			fmt.Printf("[ERROR] Update failed '%s': %v\n", element.IDShortPath, err)
@@ -98,13 +109,15 @@ func BasyxPatchFunction(ctx context.Context, input []byte) error {
 	return nil
 }
 
-func updateBasyxElement(submodelID string, element ElementUpdate) error {
+func updateBasyxElement(baseURL, submodelID string, element ElementUpdate) error {
 	payload, err := json.Marshal(element.Value)
 	if err != nil {
 		return fmt.Errorf("marshal failed: %w", err)
 	}
 
-	url := fmt.Sprintf("%s/submodels/%s/submodel-elements/%s/$value", BASYX_API_BASE_URL, submodelID, element.IDShortPath)
+	// BaSyx expects the submodel id base64url-encoded in the path; producers send it as written in the AAS
+	encodedID := base64.URLEncoding.EncodeToString([]byte(submodelID))
+	url := fmt.Sprintf("%s/submodels/%s/submodel-elements/%s/$value", baseURL, encodedID, element.IDShortPath)
 	req, err := http.NewRequest(http.MethodPatch, url, bytes.NewBuffer(payload))
 	if err != nil {
 		return fmt.Errorf("req create failed: %w", err)

@@ -3,6 +3,7 @@
 # PSS-PASS-Broker
 
 ## Table of Contents
+0. [Quick Start](#quick-start)
 1. [Introduction](#1-introduction)
 2. [System Architecture](#2-system-architecture)
 3. [Core Components](#3-core-components)
@@ -11,6 +12,91 @@
 6. [Apache Pulsar & Data Processing](#6-apache-pulsar--data-processing)
 7. [Running the Broker](#7-running-the-broker)
 8. [Error Handling & Reliability](#8-error-handling--reliability)
+
+---
+
+## Quick Start
+
+How a value travels: **device → MQTT / OPC UA → Broker → Pulsar topic → Pulsar Function → Digital Environment**.
+
+### Step 1: Start the infrastructure
+```bash
+cd Pulsar-Standard
+docker compose up -d
+```
+Pulsar needs about a minute to start. When Dekaf (http://localhost:8090) shows the cluster, it is ready.
+
+The Digital Environment (e.g. BaSyx) is not part of this stack. It only has to be reachable from the `broker` container, because the function runs there. A remote one needs nothing extra: use its URL in Step 5. Only if it runs as a local container, attach that container to the network so the function can reach it by name (e.g. `http://aas-env:8081`):
+```bash
+docker network connect pulsar-net <container-name>
+```
+
+### Step 2: Choose what the bridge listens to
+Edit `src/config.yaml`:
+- **MQTT**: `broker_host` and `topic_subscribe` (e.g. `plant1/#`).
+- **OPC UA**: `server_url` and `nodes_to_subscribe`.
+- Set `enabled: true` for the sources you use, and keep a matching entry under `pipelines`.
+
+### Step 3: Work out the Pulsar topic name
+Every source topic becomes its own Pulsar topic. The name is `persistent://public/default/` plus the source topic, with every character that is not a letter, digit, `_` or `-` replaced by `-`:
+
+| Source topic | Pulsar topic |
+| :--- | :--- |
+| MQTT `plant1/washer/42` | `persistent://public/default/plant1-washer-42` |
+| MQTT `test/data/test-data` | `persistent://public/default/test-data-test-data` |
+| OPC UA node `ns=3;i=1001` | `persistent://public/default/ns-3-i-1001` |
+
+The message content is forwarded unchanged. The bridge logs every message together with the Pulsar topic it was sent to.
+
+### Step 4: Send data in the format the BaSyx updater understands
+```json
+{
+  "submodelId": "https://demo.com/ids/thing/sm/technical-data/1",
+  "elementsToUpdate": [
+    { "idShortPath": "List.Property", "value": "7.5" }
+  ]
+}
+```
+- `submodelId`: the submodel id exactly as written in the AAS. The function encodes it for the BaSyx URL.
+- `idShortPath`: the property inside the submodel. Nested elements are joined with `.`.
+- `value`: the new value. One message can update several properties of the same submodel.
+
+Data in a different shape needs its own function.
+
+### Step 5: Point the function at your topic and BaSyx, then deploy it
+In `Pulsar-Standard/pulsar-resources/function-config.yaml`:
+```yaml
+inputs: ["plant1-washer-42"]        # Pulsar topic name(s) from Step 3, short form
+userConfig:
+  basyxUrl: "http://aas-env:8081"   # Digital Environment to update: local container name or remote URL
+```
+Deploy it (Windows, requires Go). Run the same command again after any change:
+```bat
+cd Pulsar-Standard
+deploy_pulsar_function.bat pulsar-resources\basyxupdater.go pulsar-resources\function-config.yaml
+```
+
+### Step 6: Start the bridge
+From the project root (PowerShell). Mounting `config.yaml` means config changes only need a restart, not a rebuild:
+```powershell
+docker build -t pss-pass-broker:0.1 .
+docker run --rm --name pss-pass-broker --network pulsar-net -v ${PWD}/src/config.yaml:/app/src/config.yaml pss-pass-broker:0.1
+```
+
+### Step 7: Send a test message
+The easiest way is a desktop MQTT client such as [MQTT Explorer](https://mqtt-explorer.com/): connect to `localhost:1883` and publish the JSON from Step 4 on your topic. Or from Command Prompt (cmd):
+```bat
+docker exec mosquitto mosquitto_pub -t plant1/washer/42 -m "..."
+```
+
+### Step 8: Check each hop
+| Hop | Where to look |
+| :--- | :--- |
+| Bridge forwarded the message | Bridge console: `Forwarding message ... on topic '...'` |
+| Topic received it | Dekaf, http://localhost:8090 → `public/default` → your topic |
+| Function is running | `docker exec broker bin/pulsar-admin functions status --tenant public --namespace default --name basyxtest` → `"running": true` |
+| Function updated BaSyx | `docker exec broker tail -n 50 logs/functions/public/default/basyxtest/basyxtest-0.log` → `[INFO] Updated ...` |
+| Twin changed | BaSyx UI, or GET the property's `$value` from the BaSyx API |
 
 ---
 
@@ -247,7 +333,7 @@ Pulsar Functions allow us to run serverless-style logic directly on the message 
 3.  **Patch**: Sends HTTP PATCH requests to the BaSyx API server to update the Digital Twin.
 4.  **Log**: Writes historical data points to **InfluxDB** for time-series analysis.
 
-*Note: Currently, configuration values (InfluxDB URL, BaSyx URL) are hardcoded in the Go file. Additionally, the function is currently designed to operate specifically on the `"test/data/test-data"` topic. Future iterations will aim to externalize these parameters.*
+*Note: The BaSyx URL is set in `function-config.yaml` (`userConfig.basyxUrl`) and the input topics in `inputs`. The InfluxDB settings are still hardcoded in the Go file.*
 
 ### 6.4 Creating & Deploying Functions
 

@@ -77,8 +77,9 @@ class OpcuaSourceConnection:
 
     async def connect_and_run(
         self,
-        data_change_handler: DataChangeNotificationHandler
-        | StatusChangeNotificationHandler,
+        data_change_handler: (
+            DataChangeNotificationHandler | StatusChangeNotificationHandler
+        ),
         stop_event: Event,
         external_shutdown_event: asyncio.Event,
     ):

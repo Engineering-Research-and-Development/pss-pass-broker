@@ -79,7 +79,7 @@ class Heartbeat(ABC):
                     f"Successfully triggered reconnect for {component_name} after heartbeat failure."
                 )
             except Exception:
-                logger.critical(
+                logger.opt(exception=True).critical(
                     f"Could not reconnect {component_name} after multiple attempts. "
                     f"The component remains disconnected."
                 )

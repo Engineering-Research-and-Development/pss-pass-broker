@@ -33,7 +33,7 @@ class PulsarDestination(IDestination):
             try:
                 self.client.close()
             except Exception:
-                pass
+                logger.debug("Pulsar: ignoring error while closing stale client.")
 
         try:
             self.client = pulsar.Client(self.config["service_url"])
@@ -135,7 +135,7 @@ class PulsarDestination(IDestination):
                 f"Message from topic '{message.topic}' successfully sent to DLQ '{self.dlq_topic}'. Reason: {reason}"
             )
         except Exception:
-            logger.critical(
+            logger.opt(exception=True).critical(
                 f"CRITICAL: Failed to send message from topic '{message.topic}' to DLQ '{self.dlq_topic}'. DATA LOSS OCCURRED."
             )
 

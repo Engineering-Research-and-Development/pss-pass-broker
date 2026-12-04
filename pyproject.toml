@@ -38,3 +38,6 @@ members = [
 
 [project.scripts]
 broker = "src.main:main"
+
+[tool.ruff.lint]
+ignore = ["BLE001"]

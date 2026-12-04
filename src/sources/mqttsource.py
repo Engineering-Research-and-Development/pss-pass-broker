@@ -1,11 +1,12 @@
 import time
 from multiprocessing import Queue
 from multiprocessing.synchronize import Event
+
 from loguru import logger
 
-from src.sources.interfaces import ISource
 from src.core.message import Message
 from src.core.sourceconnection import MqttSourceConnection
+from src.sources.interfaces import ISource
 
 
 class MqttSource(ISource):

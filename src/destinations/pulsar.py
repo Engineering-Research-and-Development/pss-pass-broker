@@ -1,6 +1,9 @@
+import re
+
 import pulsar
 from loguru import logger
-from tenacity import Retrying, stop_after_attempt, wait_exponential, RetryError
+from tenacity import RetryError, Retrying, stop_after_attempt, wait_exponential
+
 from src.core.message import Message
 from src.destinations.interfaces import IDestination
 
@@ -22,6 +25,8 @@ class PulsarDestination(IDestination):
         )
         self.dlq_topic = publishing_config.get("dlq_topic")
         self.dlq_producer: pulsar.Producer | None = None
+
+        self._invalid_chars_re = re.compile(r"[^a-zA-Z0-9_-]")
 
     def connect(self) -> bool:
         if self.client:
@@ -134,7 +139,15 @@ class PulsarDestination(IDestination):
                 f"CRITICAL: Failed to send message from topic '{message.topic}' to DLQ '{self.dlq_topic}'. DATA LOSS OCCURRED."
             )
 
-    def publish(self, message: Message, destination_topic: str):
+    def _determine_destination_topic(self, message: Message):
+        """Returns the corrected destination topic"""
+        # eg: persistent://public/default/test-data
+        normalized_topic = self._invalid_chars_re.sub("-", message.topic)
+        return f"persistent://public/default/{normalized_topic}"
+
+    def publish(self, message: Message):
+        destination_topic = self._determine_destination_topic(message)
+        logger.info(f"Publishing message to Pulsar topic '{destination_topic}'")
         producer = self._get_producer(destination_topic)
 
         if not producer:

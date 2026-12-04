@@ -2,10 +2,11 @@ import asyncio
 import time
 from multiprocessing import Queue
 from multiprocessing.synchronize import Event
-from loguru import logger
 from typing import Any
+
 from asyncua import Node, ua
 from asyncua.common.subscription import DataChangeNotif
+from loguru import logger
 
 from src.core.message import Message
 from src.core.sourceconnection import OpcuaSourceConnection

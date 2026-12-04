@@ -1,14 +1,15 @@
 import asyncio
 import socket
-import paho.mqtt.client as mqtt
+from multiprocessing.synchronize import Event
 
+import paho.mqtt.client as mqtt
 from asyncua import Client, ua
 from asyncua.common.subscription import (
     DataChangeNotificationHandler,
     StatusChangeNotificationHandler,
 )
 from loguru import logger
-from multiprocessing.synchronize import Event
+
 from src.core.heartbeat import MqttHeartbeat, OpcuaHeartbeat
 
 

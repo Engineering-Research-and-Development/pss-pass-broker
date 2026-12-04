@@ -1,13 +1,16 @@
-import sys
-import os
-import yaml
 import argparse
+import os
+import sys
+
+import yaml
 from loguru import logger
 
+from src.destinations.http import HttpDestination
+from src.destinations.pulsar import PulsarDestination
 from src.orchestrator import Orchestrator
+from src.sources.httpsource import HttpSource
 from src.sources.mqttsource import MqttSource
 from src.sources.opcuasource import OpcUaSource
-from src.destinations.pulsar import PulsarDestination
 
 
 def create_parser():
@@ -37,10 +40,10 @@ def load_config(path: str):
             return config
     except FileNotFoundError:
         logger.critical(f"Config file not found in '{config_path}'")
-        exit(1)
+        sys.exit(1)
     except yaml.YAMLError as e:
         logger.critical(f"Syntax error in YAML file '{config_path}': {e}")
-        exit(1)
+        sys.exit(1)
 
 
 def main():
@@ -53,8 +56,8 @@ def main():
     logger.add(sys.stderr, level=log_level, colorize=True)
     logger.info(f"Logger level set to: {log_level}")
 
-    source_factories = {"mqtt": MqttSource, "opcua": OpcUaSource}
-    dest_factories = {"pulsar": PulsarDestination}
+    source_factories = {"mqtt": MqttSource, "opcua": OpcUaSource, "http": HttpSource}
+    dest_factories = {"pulsar": PulsarDestination, "http": HttpDestination}
 
     sources = {}
     for name, source_config in config.get("sources", {}).items():

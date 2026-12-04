@@ -4,7 +4,7 @@ logging:
 
 sources:
   opcua:
-    enabled: true
+    enabled: false
     server_url: "opc.tcp://host.docker.internal:53530/OPCUA/SimulationServer" #test values
     nodes_to_subscribe:
       - "ns=3;i=1001"
@@ -17,7 +17,12 @@ sources:
     topic_subscribe: "test/data/#"
     client_id: "broker-id"
     keepalive: 60
- 
+
+  http:
+    enabled: true
+    host: "0.0.0.0"
+    port: 8000 # POST http://<host>:8000/<topic>, e.g. /test/data/washer
+
 destinations:
   pulsar:
     enabled: true
@@ -25,6 +30,14 @@ destinations:
     publishing:
       retry_attempts: 5
       dlq_topic: "persistent://public/default/pulsar-broker-dlq"
+
+  http:
+    enabled: false
+    url: "http://my-service:8080/ingest" # receives the message body, topic in the 'X-Topic' header
+    method: "POST"
+    headers:
+      Content-Type: "application/json"
+    retry_attempts: 5
 
 pipelines:
   - name: "mqtt_to_pulsar"
@@ -36,6 +49,15 @@ pipelines:
   - name: "opcua_to_pulsar"
     source: "opcua"
     destination: "pulsar"
+
+  # Enable 'http' above and uncomment to use:
+  - name: "http_to_pulsar"
+    source: "http"
+    destination: "pulsar"
+  #
+  # - name: "mqtt_to_http"
+  #   source: "mqtt"
+  #   destination: "http"
 
 heartbeat:
   interval_seconds: 30

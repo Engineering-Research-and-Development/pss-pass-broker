@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+
 from src.core.message import Message
 
 
@@ -16,6 +17,6 @@ class IDestination(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def publish(self, message: Message, destination_topic: str) -> None:
-        """Publishes a standardized Message object to a specific destination topic."""
+    def publish(self, message: Message) -> None:
+        """Publishes a standardized Message object to the destination."""
         raise NotImplementedError

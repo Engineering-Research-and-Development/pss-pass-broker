@@ -1,13 +1,13 @@
-import re
-import queue
 import multiprocessing as mp
+import queue
 from multiprocessing import Queue
 from multiprocessing.synchronize import Event
+
 from loguru import logger
 
+from src.core.message import Message
 from src.destinations.interfaces import IDestination
 from src.sources.interfaces import ISource
-from src.core.message import Message
 
 
 def source_process_worker(source: ISource, message_queue: mp.Queue, stop_event: Event):
@@ -23,7 +23,6 @@ def source_process_worker(source: ISource, message_queue: mp.Queue, stop_event: 
         logger.exception(
             f"Unhandled exception in process for {source.__class__.__name__}"
         )
-    return
 
 
 class Orchestrator:
@@ -40,8 +39,6 @@ class Orchestrator:
         self._message_queue: Queue = mp.Queue()
         self._stop_event: Event = mp.Event()
         self._processes: list[mp.Process] = []
-
-        self._invalid_chars_re = re.compile(r"[^a-zA-Z0-9_-]")
 
     def run(self):
         logger.info("Starting the Broker...")
@@ -91,24 +88,17 @@ class Orchestrator:
     def _forward_message(self, message: Message):
         """Forwards a single message to all configured destinations for its source."""
         destinations = self._pipelines.get(message.source_id, [])
-        destination_topic = self._determine_destination_topic(message)
         for destination in destinations:
             try:
                 logger.info(
                     f"Forwarding message from '{message.source_id}' to "
-                    f"'{destination.__class__.__name__}' on topic '{destination_topic}'"
+                    f"'{destination.__class__.__name__}' on topic '{message.topic}'"
                 )
-                destination.publish(message, destination_topic)
+                destination.publish(message)
             except Exception:
                 logger.exception(
                     f"An unhandled error occurred while forwarding a message to {destination.__class__.__name__}."
                 )
-
-    def _determine_destination_topic(self, message: Message):
-        """Returns the corrected destination topic"""
-        # eg: persistent://public/default/test-data
-        normalized_topic = self._invalid_chars_re.sub("-", message.topic)
-        return f"persistent://public/default/{normalized_topic}"
 
     def stop(self):
         logger.info("Shutting down the broker...")

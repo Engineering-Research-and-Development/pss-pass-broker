@@ -35,6 +35,7 @@ docker network connect pulsar-net <container-name>
 Edit `src/config.yaml`:
 - **MQTT**: `broker_host` and `topic_subscribe` (e.g. `plant1/#`).
 - **OPC UA**: `server_url` and `nodes_to_subscribe`.
+- **HTTP**: `port`. Devices then `POST` to `http://<bridge-host>:<port>/<topic>`, e.g. `/plant1/washer/42`. The URL path is the topic.
 - Set `enabled: true` for the sources you use, and keep a matching entry under `pipelines`.
 
 ### Step 3: Work out the Pulsar topic name
@@ -82,11 +83,16 @@ From the project root (PowerShell). Mounting `config.yaml` means config changes 
 docker build -t pss-pass-broker:0.1 .
 docker run --rm --name pss-pass-broker --network pulsar-net -v ${PWD}/src/config.yaml:/app/src/config.yaml pss-pass-broker:0.1
 ```
+Using the HTTP source? Publish its port by adding `-p 8000:8000` to `docker run`.
 
 ### Step 7: Send a test message
 The easiest way is a desktop MQTT client such as [MQTT Explorer](https://mqtt-explorer.com/): connect to `localhost:1883` and publish the JSON from Step 4 on your topic. Or from Command Prompt (cmd):
 ```bat
 docker exec mosquitto mosquitto_pub -t plant1/washer/42 -m "..."
+```
+With the HTTP source (PowerShell):
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/plant1/washer/42 -ContentType "application/json" -Body '{...}'
 ```
 
 ### Step 8: Check each hop
@@ -130,11 +136,11 @@ To support the Asset Administration Shell (AAS) model, all incoming data is norm
 ```python
 @dataclass(frozen=True)
 class Message:
-    source_id: str          # Originating system (e.g., "machine-1-mqtt")
-    topic: str              # Specific data point (e.g., MQTT topic or OPC UA NodeID)
-    payload: bytes          # The actual data value
-    timestamp: datetime     # Precise UTC timestamp of the event
-    metadata: dict          # Protocol-specific metadata (e.g., OPC UA Quality)
+    source_id: str  # Originating system (e.g., "machine-1-mqtt")
+    topic: str  # Specific data point (e.g., MQTT topic or OPC UA NodeID)
+    payload: bytes  # The actual data value
+    timestamp: datetime  # Precise UTC timestamp of the event
+    metadata: dict  # Protocol-specific metadata (e.g., OPC UA Quality)
 ```
 
 **Mapping to AAS:**
@@ -168,6 +174,14 @@ Sources connect to industrial devices and listen for changes.
     -   **Quality Handling**: Extracts status codes (Good/Bad) into `metadata`.
 -   **Resilience**: Handles subscription status changes and automatically attempts reconnection if the OPC UA server becomes unreachable.
 
+#### HTTP Source
+-   **Function**: Runs a small HTTP server that accepts `POST` requests.
+-   **Behavior**:
+    -   Maps the **URL path** to `Message.topic` (`POST /plant1/washer/42` → `plant1/washer/42`).
+    -   Captures the request body as bytes (max 5 MB, Pulsar's default message size limit). Larger bodies get `413`.
+    -   Answers `202 Accepted`, or `400` if the path is empty.
+-   **Security**: No authentication. Only expose the port on a trusted network.
+
 ### 3.2 Destinations
 
 #### Apache Pulsar Destination
@@ -176,6 +190,14 @@ Sources connect to industrial devices and listen for changes.
     -   **Dynamic Producer Creation**: Producers are created on-the-fly based on the incoming topic/node.
     -   **Resilience (Tenacity)**: Implements exponential backoff for connection and publication retries.
     -   **Dead Letter Queue (DLQ)**: If a message fails to publish after max retries, it is routed to a dedicated DLQ topic (`pulsar-broker-dlq`) with metadata describing the failure reason, ensuring zero data loss.
+
+#### HTTP Destination
+-   **Function**: Sends each message body unchanged to one HTTP endpoint (`POST` by default).
+-   **Features**:
+    -   The source topic is sent in the `X-Topic` header.
+    -   Custom `headers` (e.g. `Authorization`) are added to every request.
+    -   **Resilience (Tenacity)**: Network errors and `5xx` answers are retried with exponential backoff. `4xx` answers are not retried.
+    -   **No DLQ**: A message that still fails after the retries is logged and dropped. Use Pulsar when messages must not be lost.
 
 ### 3.3 Orchestrator & Heartbeat
 -   **Orchestrator**: Parses the `pipelines` config and initializes the required Source-Destination pairs.
@@ -210,6 +232,15 @@ sources:
     client_id: "broker-client-1"
 ```
 
+**HTTP:**
+```yaml
+sources:
+  http:
+    enabled: true
+    host: "0.0.0.0"
+    port: 8000
+```
+
 ### 4.2 Destinations Configuration
 ```yaml
 destinations:
@@ -219,6 +250,14 @@ destinations:
     publishing:
       retry_attempts: 5
       dlq_topic: "persistent://public/default/pulsar-broker-dlq"
+
+  http:
+    enabled: true
+    url: "http://my-service:8080/ingest"
+    method: "POST"
+    headers:
+      Content-Type: "application/json"
+    retry_attempts: 5
 ```
 
 ### 4.3 Pipelines

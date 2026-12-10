@@ -2,6 +2,8 @@
 logging:
   level: "INFO"
 
+# Each source/destination key is its name; `type` defaults to the name, so two MQTT brokers can be
+# configured as e.g. `mqtt_plant1: {type: mqtt, ...}` and `mqtt_plant2: {type: mqtt, ...}`.
 sources:
   opcua:
     enabled: false
@@ -9,6 +11,8 @@ sources:
     nodes_to_subscribe:
       - "ns=3;i=1001"
       - "ns=3;i=1002"
+    # publishing_interval_ms: 500
+    # queue_size: 0 # 0 = server default (usually 1: only the latest value per interval). Raise to keep every change.
 
   mqtt:
     enabled: true
@@ -17,6 +21,7 @@ sources:
     topic_subscribe: "test/data/#"
     client_id: "broker-id"
     keepalive: 60
+    # qos: 0 # subscription QoS (0, 1, 2)
 
   http:
     enabled: true
@@ -28,7 +33,7 @@ destinations:
     enabled: true
     service_url: "pulsar://broker:6650"
     publishing:
-      retry_attempts: 5
+      # send_timeout_seconds: 0 # 0 = retry until Pulsar is back (backpressure, no loss); >0 = give up and use the DLQ
       dlq_topic: "persistent://public/default/pulsar-broker-dlq"
 
   http:
@@ -38,6 +43,7 @@ destinations:
     headers:
       Content-Type: "application/json"
     retry_attempts: 5
+    # queue_size: 10000 # buffered messages; when full, sources block (backpressure)
 
 pipelines:
   - name: "mqtt_to_pulsar"
@@ -58,6 +64,3 @@ pipelines:
   # - name: "mqtt_to_http"
   #   source: "mqtt"
   #   destination: "http"
-
-heartbeat:
-  interval_seconds: 30

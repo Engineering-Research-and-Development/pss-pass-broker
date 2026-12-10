@@ -12,6 +12,7 @@
 6. [Apache Pulsar & Data Processing](#6-apache-pulsar--data-processing)
 7. [Running the Broker](#7-running-the-broker)
 8. [Error Handling & Reliability](#8-error-handling--reliability)
+9. [Development](#9-development)
 
 ---
 
@@ -47,7 +48,7 @@ Every source topic becomes its own Pulsar topic. The name is `persistent://publi
 | MQTT `test/data/test-data` | `persistent://public/default/test-data-test-data` |
 | OPC UA node `ns=3;i=1001` | `persistent://public/default/ns-3-i-1001` |
 
-The message content is forwarded unchanged. The bridge logs every message together with the Pulsar topic it was sent to.
+The message content is forwarded unchanged. The bridge logs the Pulsar topic once, when it creates the producer for it.
 
 ### Step 4: Send data in the format the BaSyx updater understands
 ```json
@@ -163,23 +164,27 @@ Sources connect to industrial devices and listen for changes.
     -   listens to all messages matching the pattern.
     -   Maps the MQTT Topic to the `Message.topic`.
     -   Captures the payload as bytes.
--   **Resilience**: Auto-reconnects on broker failure.
+-   **Resilience**: Auto-reconnects on broker failure (initial connection included) and re-subscribes after every reconnect.
+-   **Optional**: `qos` (subscription QoS, default `0`), `keepalive` (default `60`), `broker_port` (default `1883`).
 
 #### OPC UA Source
 -   **Function**: Subscribes to specific Node IDs (DataChangeNotification).
 -   **Behavior**:
     -   Uses `asyncua` to monitor variables.
     -   Maps the **NodeID** (e.g., `ns=3;i=1001`) to `Message.topic`.
-    -   Captures the value and **SourceTimestamp**.
-    -   **Quality Handling**: Extracts status codes (Good/Bad) into `metadata`.
--   **Resilience**: Handles subscription status changes and automatically attempts reconnection if the OPC UA server becomes unreachable.
+    -   Captures the value and **SourceTimestamp** (falls back to the server timestamp, then to the receive time).
+    -   **Quality Handling**: Extracts status codes (Good/Bad) into `metadata`; the Pulsar destination sends it as the `quality` message property.
+    -   **Sampling**: with the default `queue_size: 0` the server keeps only the latest value per publishing interval. Set `queue_size` (e.g. `10`) to receive every intermediate change.
+-   **Resilience**: asyncua's watchdog and the subscription status detect a lost server; the session is re-established every 5 s until it is back.
 
 #### HTTP Source
 -   **Function**: Runs a small HTTP server that accepts `POST` requests.
 -   **Behavior**:
     -   Maps the **URL path** to `Message.topic` (`POST /plant1/washer/42` → `plant1/washer/42`).
-    -   Captures the request body as bytes (max 5 MB, Pulsar's default message size limit). Larger bodies get `413`.
-    -   Answers `202 Accepted`, or `400` if the path is empty.
+    -   The path is URL-decoded and the query string ignored (`/plant%201/x?a=1` → `plant 1/x`).
+    -   Captures the request body as bytes (max 5 MiB - 64 KiB, so it fits Pulsar's default 5 MiB message limit). Larger bodies get `413`.
+    -   Answers `202 Accepted`; `400` for an empty path, an invalid `Content-Length` or a truncated body; `411` without `Content-Length` (chunked bodies are not supported).
+    -   HTTP/1.1 keep-alive: clients can send many messages over one connection.
 -   **Security**: No authentication. Only expose the port on a trusted network.
 
 ### 3.2 Destinations
@@ -188,20 +193,26 @@ Sources connect to industrial devices and listen for changes.
 -   **Function**: Publishes standardized messages to a Pulsar cluster.
 -   **Features**:
     -   **Dynamic Producer Creation**: Producers are created on-the-fly based on the incoming topic/node.
-    -   **Resilience (Tenacity)**: Implements exponential backoff for connection and publication retries.
-    -   **Dead Letter Queue (DLQ)**: If a message fails to publish after max retries, it is routed to a dedicated DLQ topic (`pulsar-broker-dlq`) with metadata describing the failure reason, ensuring zero data loss.
+    -   **Topic mapping**: `persistent://public/default/<topic>` with every character outside `[a-zA-Z0-9_-]` replaced by `-` (`plant1/washer` and `plant1-washer` share a topic).
+    -   **Asynchronous, batched sends**: messages are pipelined to Pulsar (batches flushed every 1 ms) instead of one blocking round trip each. Order per topic is preserved. The `event_timestamp` is the message timestamp.
+    -   **Resilience**: the Pulsar client reconnects and re-sends on its own. With `send_timeout_seconds: 0` (default) it never gives up: during an outage the producer queue fills and the sources are blocked (backpressure) instead of messages being dropped.
+    -   **Dead Letter Queue (DLQ)**: Messages that fail anyway (producer creation failure, oversized message, or a send timeout if you set one) are routed to the DLQ topic with metadata describing the failure reason.
+    -   **Duplicates**: after a Pulsar outage, re-sent in-flight messages can arrive twice (at-least-once). Enable broker deduplication to drop them: `bin/pulsar-admin namespaces set-deduplication public/default --enable`.
 
 #### HTTP Destination
 -   **Function**: Sends each message body unchanged to one HTTP endpoint (`POST` by default).
 -   **Features**:
     -   The source topic is sent in the `X-Topic` header.
     -   Custom `headers` (e.g. `Authorization`) are added to every request.
-    -   **Resilience (Tenacity)**: Network errors and `5xx` answers are retried with exponential backoff. `4xx` answers are not retried.
+    -   One worker thread with a persistent (keep-alive) connection; message order is preserved. `https://` URLs are supported. Proxy environment variables are not used.
+    -   **Resilience**: Network errors and `5xx` answers are retried with exponential backoff (2, 2, 4, 8 s; `retry_attempts`, default 5). `4xx` answers are not retried.
+    -   **Backpressure**: up to `queue_size` (default 10000) messages are buffered; when full, the sources wait.
     -   **No DLQ**: A message that still fails after the retries is logged and dropped. Use Pulsar when messages must not be lost.
 
-### 3.3 Orchestrator & Heartbeat
--   **Orchestrator**: Parses the `pipelines` config and initializes the required Source-Destination pairs.
--   **Heartbeat**: Monitors the health of active processes, logging status and potentially restarting stuck components.
+### 3.3 Runtime
+-   One process. Each source runs in its own thread (paho's network thread, the HTTP server, an asyncio loop for OPC UA) and hands each message directly to its pipeline's destinations; a failing destination does not stop the others.
+-   **Startup** fails fast (exit code 1) on an invalid config, an unknown source/destination `type`, an unreachable Pulsar or a busy HTTP port.
+-   **Shutdown** on `SIGTERM`/`SIGINT` (e.g. `docker stop`): the sources stop first, then the destinations flush what is in flight, so accepted messages are delivered.
 
 ---
 
@@ -232,6 +243,16 @@ sources:
     client_id: "broker-client-1"
 ```
 
+Each key under `sources`/`destinations` is a name; the type defaults to the name. To configure two instances of the same type, give them different names and a `type`:
+```yaml
+sources:
+  plant1:
+    type: mqtt
+    enabled: true
+    broker_host: "mosquitto-plant1"
+    topic_subscribe: "plant1/#"
+```
+
 **HTTP:**
 ```yaml
 sources:
@@ -248,7 +269,7 @@ destinations:
     enabled: true
     service_url: "pulsar://broker:6650" # pulsar docker container
     publishing:
-      retry_attempts: 5
+      send_timeout_seconds: 0 # 0 = retry until Pulsar is back; > 0 = give up after that and use the DLQ
       dlq_topic: "persistent://public/default/pulsar-broker-dlq"
 
   http:
@@ -258,6 +279,7 @@ destinations:
     headers:
       Content-Type: "application/json"
     retry_attempts: 5
+    queue_size: 10000
 ```
 
 ### 4.3 Pipelines
@@ -273,13 +295,7 @@ pipelines:
     destination: "pulsar"
 ```
 
-### 4.4 Heartbeat Configuration
-The broker includes a monitoring service that periodically checks the health of active processes.
-```yaml
-heartbeat:
-  interval_seconds: 30
-```
-- **interval_seconds**: Defines how often the broker validates the status of internal threads and connections. Increasing this value reduces logging noise, while decreasing it allows for faster detection of failures.
+A pipeline whose source or destination is not enabled is skipped with a warning; with no valid pipeline the broker exits with code 1.
 
 ---
 
@@ -470,9 +486,18 @@ docker run --rm \
 
 ## 8. Error Handling & Reliability
 
--   **Connection Loss**: Both MQTT and OPC UA sources have internal loops to attempt reconnection indefinitely (with backoff).
--   **Publication Failure**: If Pulsar is down, the system retries 5 times (configurable).
--   **Data Safety**: Failed messages are **never** discarded silently. They are written to the DLQ. Administrators should monitor the DLQ topic to replay or investigate failed messages.
+-   **Connection Loss**: MQTT and OPC UA sources reconnect indefinitely; Pulsar producers reconnect on their own.
+-   **Pulsar outage**: sends wait (backpressure) until Pulsar is back; nothing is dropped by default.
+-   **Data Safety**: Messages that cannot be published are written to the DLQ; administrators should monitor it to replay or investigate failed messages. Messages are only lost when the DLQ is unreachable too (logged as `CRITICAL`), when an HTTP destination exhausts its retries, or when the process is killed (not stopped) with messages in flight.
+
+## 9. Development
+
+```bash
+uv sync                 # installs the dev group too (pytest, ruff)
+uv run pytest           # unit + local integration tests, no Docker needed
+uv run ruff check . && uv run ruff format --check .
+uv run broker --config src/config.yaml
+```
 
 ---
 

@@ -14,6 +14,7 @@ import (
 	"github.com/apache/pulsar/pulsar-function-go/pf"
 	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
 	"github.com/influxdata/influxdb-client-go/v2/api"
+	"github.com/influxdata/influxdb-client-go/v2/api/write"
 )
 
 // --- CONFIGURATION ---
@@ -29,7 +30,7 @@ var httpClient = &http.Client{
 	Timeout: 20 * time.Second,
 }
 
-var influxWriteAPI api.WriteAPI
+var influxWriteAPI api.WriteAPIBlocking
 
 type InputMessage struct {
 	SubmodelID       string          `json:"submodelId"`
@@ -59,7 +60,7 @@ func BasyxPatchFunction(ctx context.Context, input []byte) error {
 
 	// 2. Validate Input
 	if msg.SubmodelID == "" || len(msg.ElementsToUpdate) == 0 {
-		fmt.Printf("[WARN] Invalid input: SubmodelID missing\n")
+		fmt.Printf("[WARN] Invalid input: submodelId or elementsToUpdate missing\n")
 		return nil
 	}
 
@@ -75,6 +76,7 @@ func BasyxPatchFunction(ctx context.Context, input []byte) error {
 	fmt.Printf("[INFO] Processing SubmodelID: %s (%d elements)\n", msg.SubmodelID, len(msg.ElementsToUpdate))
 
 	hasError := false
+	var points []*write.Point
 
 	// 3. Process updates
 	for _, element := range msg.ElementsToUpdate {
@@ -92,15 +94,20 @@ func BasyxPatchFunction(ctx context.Context, input []byte) error {
 			fmt.Printf("[INFO] Updated '%s'\n", element.IDShortPath)
 		}
 
-		// 4. Write to InfluxDB
-		logEntry := InfluxLogEntry{
+		points = append(points, influxPoint(InfluxLogEntry{
 			Timestamp:  time.Now(),
 			SubmodelID: msg.SubmodelID,
 			Property:   element.IDShortPath,
 			Value:      element.Value,
 			Status:     status,
+		}))
+	}
+
+	// 4. Write the history to InfluxDB: one request per message, failures are reported
+	if len(points) > 0 {
+		if err := influxWriteAPI.WritePoint(ctx, points...); err != nil {
+			fmt.Printf("[ERROR] InfluxDB write failed: %v\n", err)
 		}
-		writeToInfluxDB(logEntry)
 	}
 
 	if hasError {
@@ -137,24 +144,19 @@ func updateBasyxElement(baseURL, submodelID string, element ElementUpdate) error
 	return nil
 }
 
-func writeToInfluxDB(entry InfluxLogEntry) {
-	valStr := fmt.Sprintf("%v", entry.Value)
-
-	p := influxdb2.NewPointWithMeasurement("aas_property_history").
+func influxPoint(entry InfluxLogEntry) *write.Point {
+	return influxdb2.NewPointWithMeasurement("aas_property_history").
 		AddTag("submodelId", entry.SubmodelID).
 		AddTag("idShortPath", entry.Property).
 		AddTag("status", entry.Status).
-		AddField("value", valStr).
+		AddField("value", fmt.Sprintf("%v", entry.Value)).
 		SetTime(entry.Timestamp)
-
-	influxWriteAPI.WritePoint(p)
-	influxWriteAPI.Flush()
 }
 
 func main() {
 	fmt.Println("[INIT] Connecting to InfluxDB...")
 	client := influxdb2.NewClient(INFLUX_URL, INFLUX_TOKEN)
-	influxWriteAPI = client.WriteAPI(INFLUX_ORG, INFLUX_BUCKET)
+	influxWriteAPI = client.WriteAPIBlocking(INFLUX_ORG, INFLUX_BUCKET)
 
 	defer client.Close()
 

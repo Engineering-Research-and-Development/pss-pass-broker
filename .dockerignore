@@ -1,1 +1,9 @@
+.git
+.github
 .venv
+.ruff_cache
+**/__pycache__
+Pulsar-Standard
+dpssp_elx
+docs
+tests

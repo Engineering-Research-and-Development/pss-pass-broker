@@ -1,0 +1,18 @@
+{
+  "server": "default",
+  "submodelId": "https://electrolux.com/ids/washer/sm/service-data/1",
+  "ops": [
+    { "op": "set", "path": "ServiceOperationalData.HealthIndex", "value": 0.92 },
+    {
+      "op": "append",
+      "path": "ServiceHistory",
+      "element": {
+        "modelType": "SubmodelElementCollection",
+        "value": [
+          { "modelType": "Property", "idShort": "Date", "valueType": "xs:date", "value": "2026-12-11" },
+          { "modelType": "Property", "idShort": "Description", "valueType": "xs:string", "value": "Pump replaced" }
+        ]
+      }
+    }
+  ]
+}

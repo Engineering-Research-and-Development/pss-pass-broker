@@ -1,0 +1,4 @@
+{
+  "submodelId": "https://electrolux.com/ids/washer/sm/service-data/1",
+  "ops": [{ "op": "set", "path": "ServiceOperationalData.TotalCyclesRun", "value": 1234 }]
+}

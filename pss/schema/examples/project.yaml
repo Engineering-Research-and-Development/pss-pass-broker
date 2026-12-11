@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../project.v1.json
+# MQTT messages on washers/<id>/telemetry, e.g. {"cycles": 1234}, update the washer's TotalCyclesRun.
+apiVersion: pss/v1
+
+pulsar:
+  tenant: public
+  namespace: default
+  retention: { days: 7, sizeGB: 10 }
+
+sources:
+  - name: mqtt
+    type: mqtt
+    broker_host: mosquitto
+    topic_subscribe: "washers/#"
+  - name: http
+    type: http
+    port: 8000
+
+aasServers:
+  - name: default
+    url: "http://aas-env:8081"
+  # - name: partner
+  #   url: "https://aas.example.com/api/v3.0"
+  #   auth: { type: bearer, secretRef: "env:PARTNER_AAS_TOKEN" }
+
+mappings:
+  - name: washer-cycles
+    source: mqtt
+    topic: "washers/+id/telemetry"
+    expr: '{ "op": "set", "path": "ServiceOperationalData.TotalCyclesRun", "value": cycles }'
+    submodelId: "https://electrolux.com/ids/washer/sm/service-data/{id}"

@@ -1,0 +1,396 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Project",
+  "$defs": {
+    "AASServer": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Base URL of an IDTA AAS API Part 2 server, e.g. http://aas-env:8081"
+        },
+        "auth": {
+          "$ref": "#/$defs/Auth"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "url"
+      ]
+    },
+    "Auth": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "basic"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "username",
+              "secretRef"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bearer"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "secretRef"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "headers"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "headers"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "none",
+            "basic",
+            "bearer",
+            "headers"
+          ]
+        },
+        "username": {
+          "type": "string",
+          "description": "basic"
+        },
+        "secretRef": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "basic: the password; bearer: the token"
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SecretRef"
+          },
+          "type": "object",
+          "description": "headers: header name -\u003e secret"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type"
+      ]
+    },
+    "Function": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "go",
+            "python",
+            "java"
+          ]
+        },
+        "artifact": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "minItems": 1,
+          "description": "Pulsar topics."
+        },
+        "output": {
+          "type": "string",
+          "description": "Pulsar topic, e.g. aas-updates."
+        },
+        "config": {
+          "type": "object",
+          "description": "Passed to the function as user config."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "runtime",
+        "artifact",
+        "inputs"
+      ]
+    },
+    "Mapping": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        },
+        "source": {
+          "type": "string",
+          "description": "Name of the source the messages come from."
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Source topic filter with MQTT wildcards; +name captures a level, e.g. plant/+id/data."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "JSONata expression from the JSON payload to one op or an array of ops."
+        },
+        "server": {
+          "type": "string",
+          "description": "AAS server name; default: the first one."
+        },
+        "submodelId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target submodel id; {name} is replaced by the topic capture."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "source",
+        "topic",
+        "expr",
+        "submodelId"
+      ]
+    },
+    "Project": {
+      "properties": {
+        "apiVersion": {
+          "type": "string",
+          "enum": [
+            "pss/v1"
+          ]
+        },
+        "pulsar": {
+          "$ref": "#/$defs/Pulsar"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "type": "array"
+        },
+        "aasServers": {
+          "items": {
+            "$ref": "#/$defs/AASServer"
+          },
+          "type": "array",
+          "description": "The first server is the default one."
+        },
+        "mappings": {
+          "items": {
+            "$ref": "#/$defs/Mapping"
+          },
+          "type": "array"
+        },
+        "functions": {
+          "items": {
+            "$ref": "#/$defs/Function"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "apiVersion"
+      ]
+    },
+    "Pulsar": {
+      "properties": {
+        "tenant": {
+          "type": "string",
+          "default": "public"
+        },
+        "namespace": {
+          "type": "string",
+          "default": "default"
+        },
+        "retention": {
+          "$ref": "#/$defs/Retention",
+          "description": "Retention of the namespace's topics (raw data, for replay)."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Retention": {
+      "properties": {
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 7
+        },
+        "sizeGB": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SecretRef": {
+      "type": "string",
+      "pattern": "^(env:[A-Za-z_][A-Za-z0-9_]*|file:.+)$",
+      "description": "env:NAME (environment variable) or file:/path (file content)"
+    },
+    "Source": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mqtt"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "broker_host",
+              "topic_subscribe"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "opcua"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "server_url",
+              "nodes_to_subscribe"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "mqtt",
+            "opcua",
+            "http"
+          ]
+        },
+        "broker_host": {
+          "type": "string",
+          "description": "mqtt"
+        },
+        "broker_port": {
+          "type": "integer",
+          "maximum": 65535,
+          "minimum": 1,
+          "description": "mqtt",
+          "default": 1883
+        },
+        "topic_subscribe": {
+          "type": "string",
+          "description": "mqtt: topic filter, e.g. plant/#"
+        },
+        "client_id": {
+          "type": "string",
+          "description": "mqtt"
+        },
+        "keepalive": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "mqtt: seconds",
+          "default": 60
+        },
+        "qos": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "description": "mqtt: subscription QoS"
+        },
+        "server_url": {
+          "type": "string",
+          "description": "opcua: e.g. opc.tcp://host:4840"
+        },
+        "nodes_to_subscribe": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "minItems": 1,
+          "description": "opcua: node ids, e.g. ns=3;i=1001"
+        },
+        "publishing_interval_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "opcua",
+          "default": 500
+        },
+        "queue_size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "opcua: 0 = server default (usually only the latest value per interval)"
+        },
+        "host": {
+          "type": "string",
+          "description": "http: bind address",
+          "default": "0.0.0.0"
+        },
+        "port": {
+          "type": "integer",
+          "maximum": 65535,
+          "minimum": 1,
+          "description": "http",
+          "default": 8000
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "type"
+      ]
+    }
+  },
+  "title": "pss project document pss/v1"
+}

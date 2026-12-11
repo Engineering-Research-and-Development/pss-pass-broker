@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "aas-updates v1",
+  "description": "One message on an aas-updates topic: changes to one submodel. Each op is one AAS API call, applied in order.",
+  "type": "object",
+  "required": ["submodelId", "ops"],
+  "additionalProperties": false,
+  "properties": {
+    "server": {
+      "description": "Name of the AAS server in the project document. Default: the first one.",
+      "type": "string",
+      "minLength": 1
+    },
+    "submodelId": {
+      "description": "The submodel id (not base64-encoded).",
+      "type": "string",
+      "minLength": 1
+    },
+    "ops": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "oneOf": [{ "$ref": "#/$defs/set" }, { "$ref": "#/$defs/append" }] }
+    }
+  },
+  "$defs": {
+    "path": {
+      "description": "idShort path of a submodel element: idShorts joined by '.', list items as [index], e.g. Status.Temp or ServiceHistory[0].Date.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\[[0-9]+\\])*(\\.[A-Za-z][A-Za-z0-9_-]*(\\[[0-9]+\\])*)*$"
+    },
+    "set": {
+      "description": "Replaces the value of an existing element ($value, value-only format). Retried; the latest value per element wins.",
+      "type": "object",
+      "required": ["op", "path", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "set" },
+        "path": { "$ref": "#/$defs/path" },
+        "value": { "description": "Value-only JSON of the element, e.g. 41.5 for a Property." }
+      }
+    },
+    "append": {
+      "description": "Adds a new element to an existing SubmodelElementList or SubmodelElementCollection. At most once: never retried after the request was sent.",
+      "type": "object",
+      "required": ["op", "path", "element"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "append" },
+        "path": { "$ref": "#/$defs/path" },
+        "element": {
+          "description": "The full SubmodelElement in AAS JSON format.",
+          "type": "object",
+          "required": ["modelType"],
+          "properties": { "modelType": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

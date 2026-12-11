@@ -47,7 +47,7 @@ class PulsarDestination:
         logger.success(f"Pulsar: connected to {self.service_url}")
 
     def _producer(self, topic: str) -> pulsar.Producer | None:
-        # ponytail: one lock for producer creation only; the hot path is a lock-free dict lookup
+        # the lock covers producer creation only; send() looks up existing producers without it
         with self._lock:
             if topic not in self.producers:
                 try:
@@ -133,7 +133,7 @@ class HttpDestination:
         self.method = config.get("method", "POST")
         self.headers = config.get("headers", {"Content-Type": "application/json"})
         self.attempts = max(1, config.get("retry_attempts", 5))
-        # ponytail: bounded queue = backpressure on the sources when the endpoint is slow or down
+        # bounded queue = backpressure on the sources when the endpoint is slow or down
         self._queue: queue.Queue[Message | None] = queue.Queue(maxsize=config.get("queue_size", 10_000))
         self._conn: http.client.HTTPConnection | None = None
         self._thread = threading.Thread(target=self._worker, name="http-destination", daemon=True)

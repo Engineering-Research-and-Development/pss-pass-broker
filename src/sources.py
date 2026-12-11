@@ -142,7 +142,7 @@ class OpcUaSource:
             self._stop.wait(5)
 
     async def _session(self) -> None:
-        from asyncua import Client, ua  # ponytail: lazy, asyncua is slow to import and often disabled
+        from asyncua import Client, ua
 
         self._lost = asyncio.Event()
         async with Client(self.url) as client:

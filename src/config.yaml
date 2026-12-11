@@ -47,20 +47,20 @@ destinations:
 
 pipelines:
   - name: "mqtt_to_pulsar"
-    # The source name must match the configuration key (es. 'mqtt')
+    # The source name must match the configuration key (e.g. 'mqtt')
     source: "mqtt"
-    # Same for the destination name (es. 'pulsar')
+    # Same for the destination name (e.g. 'pulsar')
     destination: "pulsar"
-    
+
   - name: "opcua_to_pulsar"
     source: "opcua"
     destination: "pulsar"
 
-  # Enable 'http' above and uncomment to use:
   - name: "http_to_pulsar"
     source: "http"
     destination: "pulsar"
-  #
+
+  # Enable the 'http' destination above and uncomment to use:
   # - name: "mqtt_to_http"
   #   source: "mqtt"
   #   destination: "http"

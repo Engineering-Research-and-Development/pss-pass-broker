@@ -32,6 +32,8 @@ destinations:
   pulsar:
     enabled: true
     service_url: "pulsar://broker:6650"
+    # tenant: "public" # topics go to persistent://<tenant>/<namespace>/; both must exist in Pulsar
+    # namespace: "default"
     publishing:
       # send_timeout_seconds: 0 # 0 = retry until Pulsar is back (backpressure, no loss); >0 = give up and use the DLQ
       dlq_topic: "persistent://public/default/pulsar-broker-dlq"

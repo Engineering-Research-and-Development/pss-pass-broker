@@ -173,6 +173,7 @@ Sources connect to industrial devices and listen for changes.
     -   Uses `asyncua` to monitor variables.
     -   Maps the **NodeID** (e.g., `ns=3;i=1001`) to `Message.topic`.
     -   Captures the value and **SourceTimestamp** (falls back to the server timestamp, then to the receive time).
+    -   **Payload**: the value as JSON (`true`, `[1,2]`, `"text"`, `null`). Structures become objects, byte strings base64, dates ISO 8601. NaN and infinity are sent as strings (`"nan"`).
     -   **Quality Handling**: Extracts status codes (Good/Bad) into `metadata`; the Pulsar destination sends it as the `quality` message property.
     -   **Sampling**: with the default `queue_size: 0` the server keeps only the latest value per publishing interval. Set `queue_size` (e.g. `10`) to receive every intermediate change.
 -   **Resilience**: asyncua's watchdog and the subscription status detect a lost server; the session is re-established every 5 s until it is back.
@@ -193,7 +194,8 @@ Sources connect to industrial devices and listen for changes.
 -   **Function**: Publishes standardized messages to a Pulsar cluster.
 -   **Features**:
     -   **Dynamic Producer Creation**: Producers are created on-the-fly based on the incoming topic/node.
-    -   **Topic mapping**: `persistent://public/default/<topic>` with every character outside `[a-zA-Z0-9_-]` replaced by `-` (`plant1/washer` and `plant1-washer` share a topic).
+    -   **Topic mapping**: `persistent://<tenant>/<namespace>/<topic>` (default `public/default`) with every character outside `[a-zA-Z0-9_-]` replaced by `-` (`plant1/washer` and `plant1-washer` share a topic).
+    -   **Message properties**: `source_id` (the source's config name) and `source_topic` (the original, unmapped topic), so consumers can tell shared topics apart. OPC UA adds `quality`.
     -   **Asynchronous, batched sends**: messages are pipelined to Pulsar (batches flushed every 1 ms) instead of one blocking round trip each. Order per topic is preserved. The `event_timestamp` is the message timestamp.
     -   **Resilience**: the Pulsar client reconnects and re-sends on its own. With `send_timeout_seconds: 0` (default) it never gives up: during an outage the producer queue fills and the sources are blocked (backpressure) instead of messages being dropped.
     -   **Dead Letter Queue (DLQ)**: Messages that fail anyway (producer creation failure, oversized message, or a send timeout if you set one) are routed to the DLQ topic with metadata describing the failure reason.
@@ -268,6 +270,8 @@ destinations:
   pulsar:
     enabled: true
     service_url: "pulsar://broker:6650" # pulsar docker container
+    tenant: "public" # topics go to persistent://<tenant>/<namespace>/; both must exist
+    namespace: "default"
     publishing:
       send_timeout_seconds: 0 # 0 = retry until Pulsar is back; > 0 = give up after that and use the DLQ
       dlq_topic: "persistent://public/default/pulsar-broker-dlq"

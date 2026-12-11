@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import dataclasses
+import json
 import sys
 import threading
 from datetime import datetime, timezone
@@ -12,6 +15,24 @@ from src.core import Emit, Message
 
 # Pulsar's default maxMessageSize is 5 MiB including metadata: keep bodies safely below it
 MAX_BODY_BYTES = 5 * 1024 * 1024 - 64 * 1024
+
+
+def _json_default(o):
+    if isinstance(o, datetime):
+        return o.isoformat()
+    if isinstance(o, (bytes, bytearray)):
+        return base64.b64encode(o).decode()
+    if dataclasses.is_dataclass(o):
+        return dataclasses.asdict(o)
+    return str(o)
+
+
+def opcua_json(value) -> bytes:
+    """An OPC UA value as JSON: True -> true, [1, 2] -> [1,2], 'text' -> "text", None -> null.W"""
+    try:
+        return json.dumps(value, default=_json_default, allow_nan=False, separators=(",", ":")).encode()
+    except ValueError:
+        return json.dumps(str(value)).encode()
 
 
 class MqttSource:
@@ -166,7 +187,7 @@ class OpcUaSource:
             Message(
                 self.source_id,
                 node.nodeid.to_string(),
-                str(val).encode(),
+                opcua_json(val),
                 value.SourceTimestamp or value.ServerTimestamp or datetime.now(timezone.utc),
                 {"quality": value.StatusCode.name},
             )

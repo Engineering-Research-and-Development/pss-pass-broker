@@ -10,12 +10,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pulsar
 import pytest
+from asyncua import ua
 
 from src import destinations as dest_mod
 from src.core import Message
 from src.destinations import HttpDestination, PulsarDestination, pulsar_topic
 from src.main import ConfigError, build_pipelines, fan_out, load_config, run
-from src.sources import MAX_BODY_BYTES, HttpSource, OpcUaSource
+from src.sources import MAX_BODY_BYTES, HttpSource, OpcUaSource, opcua_json
 
 
 def wait_for(pred, timeout=15.0):
@@ -42,6 +43,14 @@ def free_port():
 def test_pulsar_topic_mapping():
     assert pulsar_topic("plant1/washer#42") == "persistent://public/default/plant1-washer-42"
     assert pulsar_topic("ns=3;i=1001") == "persistent://public/default/ns-3-i-1001"
+
+
+def test_pulsar_namespace_is_configurable():
+    client = FakeClient()
+    d = PulsarDestination({"service_url": "pulsar://x", "tenant": "plant", "namespace": "raw"})
+    d.client = client
+    d.publish(Message("mqtt", "a/b", b"x"))
+    assert list(client.producers) == ["persistent://plant/raw/a-b"]
 
 
 def test_build_pipelines():
@@ -330,7 +339,8 @@ def test_pulsar_publish_properties_and_timestamp():
     ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
     d.publish(Message("opcua", "ns=2;i=7", b"42", ts, {"quality": "Good"}))
     payload, kw = client.producers["persistent://public/default/ns-2-i-7"].sent[0]
-    assert payload == b"42" and kw["properties"] == {"quality": "Good"}
+    assert payload == b"42"
+    assert kw["properties"] == {"quality": "Good", "source_id": "opcua", "source_topic": "ns=2;i=7"}
     assert kw["event_timestamp"] == int(ts.timestamp() * 1000)
     assert client.producers[d.dlq_topic].sent == []
 
@@ -420,6 +430,26 @@ def test_opcua_delivers_every_change_once_in_order():
     finally:
         source.stop()
         server.stop()
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (True, b"true"),
+        (None, b"null"),
+        (42, b"42"),
+        (1.5, b"1.5"),
+        ("text", b'"text"'),
+        ([1, 2], b"[1,2]"),
+        (b"\x00\xff", b'"AP8="'),
+        (datetime(2026, 1, 1, tzinfo=timezone.utc), b'"2026-01-01T00:00:00+00:00"'),
+        (ua.Range(1.0, 2.0), b'{"Low":1.0,"High":2.0}'),
+        ([ua.LocalizedText("hi", "en")], b'[{"Encoding":0,"Locale":"en","Text":"hi"}]'),
+        (float("nan"), b'"nan"'),  # not JSON as a number
+    ],
+)
+def test_opcua_values_are_json(value, expected):
+    assert opcua_json(value) == expected
 
 
 def test_opcua_requires_nodes():

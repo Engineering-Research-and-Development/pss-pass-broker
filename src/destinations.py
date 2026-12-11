@@ -14,9 +14,9 @@ from src.core import Message
 _INVALID_TOPIC_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
 
 
-def pulsar_topic(source_topic: str) -> str:
+def pulsar_topic(source_topic: str, namespace: str = "public/default") -> str:
     """'plant1/washer#42' -> 'persistent://public/default/plant1-washer-42'."""
-    return "persistent://public/default/" + _INVALID_TOPIC_CHARS.sub("-", source_topic)
+    return f"persistent://{namespace}/" + _INVALID_TOPIC_CHARS.sub("-", source_topic)
 
 
 class PulsarDestination:
@@ -30,6 +30,7 @@ class PulsarDestination:
 
     def __init__(self, config: dict):
         self.service_url = config["service_url"]
+        self.namespace = f"{config.get('tenant', 'public')}/{config.get('namespace', 'default')}"
         publishing = config.get("publishing") or {}
         self.dlq_topic = publishing.get("dlq_topic")
         self.send_timeout_ms = int(publishing.get("send_timeout_seconds", 0) * 1000)  # 0 = retry forever
@@ -40,8 +41,10 @@ class PulsarDestination:
 
     def connect(self) -> None:
         self.client = pulsar.Client(self.service_url)
-        # fails fast (raises) when the broker is unreachable
-        self.client.get_topic_partitions(pulsar_topic("non-existent-topic-for-health-check"))
+        try:
+            self.client.get_topic_partitions(pulsar_topic("non-existent-topic-for-health-check", self.namespace))
+        except pulsar.TopicNotFound as e:
+            raise RuntimeError(f"Pulsar namespace '{self.namespace}' does not exist") from e
         if self.dlq_topic:
             self.dlq = self.client.create_producer(self.dlq_topic, send_timeout_millis=self.send_timeout_ms)
         logger.success(f"Pulsar: connected to {self.service_url}")
@@ -65,7 +68,7 @@ class PulsarDestination:
             return self.producers[topic]
 
     def publish(self, message: Message) -> None:
-        topic = pulsar_topic(message.topic)
+        topic = pulsar_topic(message.topic, self.namespace)
         producer = self.producers.get(topic) or self._producer(topic)
         if producer is None:
             return self._to_dlq(message, f"Could not get a producer for topic '{topic}'")
@@ -77,7 +80,7 @@ class PulsarDestination:
         producer.send_async(
             message.payload,
             on_sent,
-            properties=message.metadata or None,
+            properties={**message.metadata, "source_id": message.source_id, "source_topic": message.topic},
             event_timestamp=int(message.timestamp.timestamp() * 1000),
         )
 

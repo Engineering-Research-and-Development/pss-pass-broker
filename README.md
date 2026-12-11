@@ -127,7 +127,7 @@ The broker operates on a **Pipeline** architecture. Each pipeline connects a spe
 
 1.  **Ingestion**: Protocol-specific adapters (Sources) connect to external systems (MQTT Brokers, OPC UA Servers).
 2.  **Standardization**: Raw data is immediately converted into an immutable `Message` object. This creates a unified internal representation, crucial for AAS mapping.
-3.  **Routing & Processing**: The `Orchestrator` manages the lifecycle of these pipelines.
+3.  **Routing**: Each message is handed to every destination of its pipelines. Every destination has its own bounded queue, so a slow one never stalls the others.
 4.  **Egress**: The Destination adapter (Pulsar) publishes the standardized messages to specific topics.
 
 ### 2.2 AAS Transposition (Digital Twin)
